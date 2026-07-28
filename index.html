@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Claude Code Usage Dashboard — Bedrock vs Enterprise, 숫자로 비교하다</title>
+<meta name="description" content="Claude Code의 네이티브 OpenTelemetry 텔레메트리를 ClickHouse에 적재해 Bedrock vs Claude Enterprise 두 그룹의 비용·도입률·생산성 KPI를 한 화면에서 비교하는 대시보드입니다." />
+<meta property="og:title" content="Claude Code Usage Dashboard — AI 코딩 도입 효과, 감이 아니라 데이터로" />
+<meta property="og:description" content="계측 코드 0줄 · 세션 단위 A/B 자동 판별 · 누적 카운터 정밀 diff · Ask Claude AI 분석. ClickHouse · EKS Graviton · Amazon Bedrock 기반." />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://whchoi98.github.io/claude-code-usage-dashboard/ccdash-arch.png" />
+<meta property="og:url" content="https://whchoi98.github.io/claude-code-usage-dashboard/" />
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,500&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
+<link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+
+<style>
+  :root{
+    /* brand — Claude orange */
+    --claude-50:#FBF1EC; --claude-100:#F5DCCF; --claude-200:#EEBFAA; --claude-300:#E69F7F;
+    --claude-400:#DF8663; --claude-500:#D97757; --claude-600:#B75E40; --claude-700:#8E4830;
+    /* ink — warm neutral */
+    --ink-50:#F7F6F2; --ink-100:#EDEBE4; --ink-200:#D7D3C7; --ink-300:#B5AFA0;
+    --ink-400:#8A8474; --ink-500:#5F5A4D; --ink-600:#3F3B32; --ink-700:#2B2823; --ink-800:#1F1E1D; --ink-900:#14130F;
+    /* paper */
+    --paper:#FAF9F5; --paper-muted:#F3F1EB; --white:#FFFFFF;
+    /* A/B series — the dashboard's real group colors */
+    --bedrock:#2563EB; --enterprise:#0D9488;
+    --emerald-700:#047857;
+
+    --bg:var(--paper); --surface:var(--white); --sunken:var(--paper-muted);
+    /* --text-3 darkened from ink-400(#8A8474, ~3.2:1) to meet WCAG AA on paper */
+    --text:var(--ink-800); --text-2:var(--ink-500); --text-3:#6B665A;
+    --line:var(--ink-100); --line-2:var(--ink-200);
+    --brand:var(--claude-500); --brand-ink:var(--claude-700);
+
+    --serif:"Fraunces",Georgia,serif;
+    --sans:"Pretendard Variable",Pretendard,-apple-system,system-ui,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,monospace;
+
+    --shadow-card:0 1px 2px rgba(31,30,29,.04), 0 8px 28px rgba(31,30,29,.06);
+    --shadow-pop:0 10px 40px rgba(31,30,29,.14);
+    --maxw:1180px;
+    --r:16px;
+  }
+
+  *{box-sizing:border-box}
+  :focus-visible{outline:2px solid var(--brand); outline-offset:3px; border-radius:4px}
+  a:focus-visible, .btn:focus-visible, .nav-cta:focus-visible{outline-offset:4px}
+  .skip-link{position:absolute; left:12px; top:-48px; z-index:200; background:var(--ink-900); color:var(--paper);
+    padding:10px 16px; border-radius:10px; font-size:14px; font-weight:600; transition:top .18s}
+  .skip-link:focus{top:12px}
+  .sr-only{position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0}
+  html{scroll-behavior:smooth; -webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:var(--sans); font-size:17px; line-height:1.6;
+    font-feature-settings:"ss01","cv01"; -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility; overflow-x:hidden;
+  }
+  body::before{
+    content:""; position:fixed; inset:0; z-index:0; pointer-events:none; opacity:.5;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+  }
+  .num{font-variant-numeric:tabular-nums lining-nums}
+  a{color:inherit; text-decoration:none}
+  img,svg{display:block}
+
+  .wrap{max-width:var(--maxw); margin:0 auto; padding:0 24px; position:relative; z-index:1}
+  section{position:relative; z-index:1}
+
+  /* ---------- nav ---------- */
+  .nav{
+    position:sticky; top:0; z-index:50;
+    backdrop-filter:saturate(1.4) blur(10px);
+    background:color-mix(in srgb, var(--paper) 78%, transparent);
+    border-bottom:1px solid var(--line);
+  }
+  .nav-in{display:flex; align-items:center; gap:24px; height:64px}
+  .brand{display:flex; align-items:center; gap:11px; font-weight:600; letter-spacing:-.01em}
+  .brand .mark{width:30px; height:30px}
+  .brand b{font-family:var(--serif); font-weight:600; font-size:19px; letter-spacing:-.02em}
+  .brand .mono{font-family:var(--mono); font-size:11px; color:var(--text-3); padding:2px 7px; border:1px solid var(--line-2); border-radius:99px; letter-spacing:0}
+  .nav-links{margin-left:auto; display:flex; gap:28px; align-items:center}
+  .nav-links a{font-size:14.5px; color:var(--text-2); transition:color .2s}
+  .nav-links a:hover{color:var(--brand-ink)}
+  .nav-cta{
+    font-size:14px; font-weight:600; color:var(--white)!important; background:var(--ink-800);
+    padding:9px 16px; border-radius:99px; transition:transform .2s, background .2s;
+  }
+  .nav-cta:hover{background:var(--claude-600); transform:translateY(-1px)}
+  @media (max-width:880px){ .nav-links a:not(.nav-cta){display:none} }
+
+  /* ---------- hero ---------- */
+  .hero{padding:88px 0 64px; overflow:hidden}
+  .hero-grid{display:grid; grid-template-columns:1.15fr .85fr; gap:48px; align-items:center}
+  .eyebrow{
+    display:inline-flex; align-items:center; gap:9px; font-family:var(--mono); font-size:12.5px;
+    letter-spacing:.04em; color:var(--brand-ink); background:var(--claude-50);
+    border:1px solid var(--claude-100); padding:6px 13px; border-radius:99px; margin-bottom:26px;
+  }
+  .eyebrow .dot{width:7px; height:7px; border-radius:99px; background:var(--brand); box-shadow:0 0 0 0 rgba(217,119,87,.5); animation:pulse 2.4s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(217,119,87,.45)}70%{box-shadow:0 0 0 9px rgba(217,119,87,0)}100%{box-shadow:0 0 0 0 rgba(217,119,87,0)}}
+  h1.hero-title{
+    font-family:var(--sans); font-weight:800; font-size:clamp(34px,5.4vw,58px); line-height:1.06;
+    letter-spacing:-.035em; margin:0 0 22px;
+  }
+  h1.hero-title em{font-family:var(--serif); font-style:italic; font-weight:500; color:var(--brand-ink); letter-spacing:-.01em}
+  .hero-sub{font-size:clamp(16px,1.6vw,18.5px); color:var(--text-2); max-width:40ch; margin:0 0 30px}
+  .hero-actions{display:flex; flex-wrap:wrap; gap:14px; align-items:center}
+  .btn{font-weight:600; font-size:15px; padding:13px 22px; border-radius:99px; transition:transform .2s, box-shadow .2s, background .2s; cursor:pointer; border:1px solid transparent}
+  .btn-primary{background:var(--brand); color:var(--white); box-shadow:0 6px 20px rgba(217,119,87,.28)}
+  .btn-primary:hover{background:var(--claude-600); transform:translateY(-2px); box-shadow:0 10px 28px rgba(217,119,87,.34)}
+  .btn-ghost{background:var(--surface); color:var(--text); border-color:var(--line-2)}
+  .btn-ghost:hover{border-color:var(--ink-400); transform:translateY(-2px)}
+
+  .metrics{display:flex; flex-wrap:wrap; gap:10px; margin-top:38px; padding-top:30px; border-top:1px solid var(--line)}
+  .metric{flex:1 1 120px}
+  .metric .v{font-family:var(--serif); font-weight:600; font-size:30px; letter-spacing:-.02em; line-height:1}
+  .metric .v small{font-size:16px; color:var(--brand-ink)}
+  .metric .l{font-size:12.5px; color:var(--text-3); margin-top:6px; letter-spacing:.01em}
+
+  .hero-fig{position:relative; background:var(--surface); border:1px solid var(--line); border-radius:24px; padding:28px; box-shadow:var(--shadow-card); overflow:hidden}
+  .hero-fig .cap{font-family:var(--mono); font-size:11px; color:var(--text-3); letter-spacing:.05em; text-transform:uppercase; margin-bottom:6px}
+  .hero-fig .cap2{font-size:14.5px; color:var(--text-2); margin-bottom:18px}
+  .glyph{width:100%; height:auto}
+
+  /* ---------- section heads ---------- */
+  .sec{padding:78px 0}
+  .sec-head{max-width:62ch; margin-bottom:44px}
+  .kicker{font-family:var(--mono); font-size:12.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--brand-ink); margin-bottom:14px}
+  h2{font-family:var(--sans); font-weight:800; font-size:clamp(26px,3.4vw,38px); letter-spacing:-.03em; line-height:1.1; margin:0 0 16px}
+  h2 em{font-family:var(--serif); font-style:italic; font-weight:500; color:var(--brand-ink)}
+  .sec-head p{font-size:17px; color:var(--text-2); margin:0}
+
+  /* ---------- pillars ---------- */
+  .pillars{display:grid; grid-template-columns:repeat(3,1fr); gap:20px}
+  .pillar{background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:30px; box-shadow:var(--shadow-card); transition:transform .3s, box-shadow .3s; position:relative; overflow:hidden}
+  .pillar:hover{transform:translateY(-4px); box-shadow:var(--shadow-pop)}
+  .pillar .pn{font-family:var(--serif); font-size:14px; color:var(--brand); font-weight:600}
+  .pillar .ic{width:42px; height:42px; border-radius:11px; background:var(--claude-50); border:1px solid var(--claude-100); display:grid; place-items:center; margin:8px 0 18px; color:var(--brand-ink)}
+  .pillar h3{font-size:20px; font-weight:700; letter-spacing:-.02em; margin:0 0 10px}
+  .pillar p{font-size:15px; color:var(--text-2); margin:0}
+
+  /* ---------- features ---------- */
+  .feat-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:var(--r); overflow:hidden}
+  .feat{background:var(--surface); padding:28px; transition:background .25s}
+  .feat:hover{background:var(--ink-50)}
+  .feat .fic{color:var(--brand-ink); margin-bottom:14px}
+  .feat h3{font-size:16.5px; font-weight:700; letter-spacing:-.01em; margin:0 0 8px}
+  .feat p{font-size:14px; color:var(--text-2); margin:0; line-height:1.55}
+  .feat .tag{font-family:var(--mono); font-size:11px; color:var(--text-3); margin-top:12px; display:block}
+
+  /* ---------- screens table ---------- */
+  .gw-wrap{background:var(--surface); border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--shadow-card); overflow:hidden}
+  table.gw{width:100%; border-collapse:collapse}
+  table.gw th, table.gw td{text-align:left; padding:15px 20px; border-bottom:1px solid var(--line); font-size:14.5px}
+  table.gw thead th{font-family:var(--mono); font-size:11.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--text-3); font-weight:500; background:var(--sunken)}
+  table.gw tbody tr{transition:background .2s}
+  table.gw tbody tr:hover{background:var(--claude-50)}
+  table.gw td.gname{font-weight:600; white-space:nowrap}
+  table.gw td.gtools{font-family:var(--mono); color:var(--brand-ink); font-weight:600; text-align:right; width:130px}
+  table.gw td.gcap{color:var(--text-2)}
+  .gw-foot{display:flex; flex-wrap:wrap; gap:8px; padding:18px 20px; background:var(--sunken); font-size:13px; color:var(--text-2)}
+  .pill{display:inline-flex; align-items:center; gap:6px; font-family:var(--mono); font-size:12px; padding:5px 11px; border-radius:99px; background:var(--surface); border:1px solid var(--line-2)}
+  .pill.orange{background:var(--claude-50); border-color:var(--claude-100); color:var(--brand-ink)}
+
+  /* ---------- architecture ---------- */
+  .arch{background:linear-gradient(180deg, var(--sunken), var(--paper)); border-top:1px solid var(--line); border-bottom:1px solid var(--line)}
+  .arch-figure{margin:0; background:var(--surface); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow-card); padding:20px; overflow:hidden}
+  .arch-figure img{display:block; width:100%; height:auto}
+  .arch-rot-hint{display:none}
+  @media (max-width:640px){
+    .arch-figure{position:relative; padding:0; aspect-ratio:438 / 712}
+    .arch-figure img{position:absolute; top:50%; left:50%; max-width:none; width:calc((100vw - 36px) * 712 / 438 * .96); height:auto; transform:translate(-50%,-50%) rotate(90deg)}
+    .arch-rot-hint{display:block; font-size:12.5px; color:var(--text-3); text-align:center; margin-top:12px}
+  }
+  .arch-note{margin-top:24px; font-size:13px; color:var(--text-3); display:flex; flex-wrap:wrap; gap:18px}
+  .arch-note b{color:var(--text-2); font-weight:600}
+  .how-kicker{margin-top:40px}
+  .how-steps{margin:16px 0 0; padding:0; list-style:none; counter-reset:hs; display:grid; grid-template-columns:repeat(2,1fr); gap:14px}
+  .how-steps li{counter-increment:hs; background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px 18px; font-size:13.5px; line-height:1.55; color:var(--text-2)}
+  .how-steps li::before{content:counter(hs, decimal-leading-zero); font-family:var(--mono); font-size:12px; color:var(--brand-ink); display:block; margin-bottom:6px}
+  .how-steps li b{display:block; color:var(--text); font-weight:650; margin-bottom:4px}
+  @media (max-width:640px){.how-steps{grid-template-columns:1fr}}
+  .arch-dl{margin-top:26px}
+
+  /* ---------- trust / stack ---------- */
+  .split{display:grid; grid-template-columns:1fr 1fr; gap:48px; align-items:start}
+  .checklist{list-style:none; padding:0; margin:0}
+  .checklist li{display:flex; gap:13px; padding:14px 0; border-bottom:1px solid var(--line)}
+  .checklist li:last-child{border-bottom:0}
+  .checklist .ci{flex:none; width:22px; height:22px; border-radius:99px; background:var(--claude-50); border:1px solid var(--claude-200); color:var(--brand-ink); display:grid; place-items:center; margin-top:2px}
+  .checklist h4{margin:0 0 3px; font-size:15.5px; font-weight:700; letter-spacing:-.01em}
+  .checklist p{margin:0; font-size:13.5px; color:var(--text-2)}
+  .stack{display:flex; flex-wrap:wrap; gap:9px}
+  .stack .s{font-family:var(--mono); font-size:13px; padding:9px 14px; border-radius:10px; background:var(--surface); border:1px solid var(--line-2); color:var(--text); transition:transform .2s, border-color .2s}
+  .stack .s:hover{transform:translateY(-2px); border-color:var(--brand)}
+  .stack .s b{color:var(--brand-ink)}
+  .stack-card{background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:30px; box-shadow:var(--shadow-card)}
+
+  /* ---------- closing CTA ---------- */
+  .cta{margin:40px auto 0}
+  .cta-box{background:var(--ink-900); color:var(--ink-50); border-radius:28px; padding:clamp(36px,5vw,64px); text-align:center; position:relative; overflow:hidden}
+  .cta-box::after{content:""; position:absolute; inset:0; background:radial-gradient(600px 300px at 50% -10%, rgba(217,119,87,.28), transparent 70%); pointer-events:none}
+  .cta-box h2{color:var(--paper); position:relative; text-align:center; max-width:22ch; margin:0 auto 16px}
+  .cta-box h2 em{color:var(--claude-300)}
+  .cta-box p{color:var(--ink-200); max-width:52ch; margin:0 auto 28px; position:relative}
+  .cta-box .btn-primary{position:relative}
+  .cta-box .btn-ghost{background:transparent; color:var(--paper); border-color:rgba(247,246,242,.25)}
+  .cta-box .btn-ghost:hover{border-color:var(--paper)}
+
+  /* ---------- footer ---------- */
+  footer{border-top:1px solid var(--line); padding:40px 0; margin-top:80px}
+  .foot-in{display:flex; flex-direction:column; gap:10px; align-items:center; justify-content:center; text-align:center; font-size:13px; color:var(--text-3)}
+  .foot-in .mono{font-family:var(--mono)}
+
+  /* reveal */
+  .reveal{opacity:0; transform:translateY(18px); transition:opacity .7s cubic-bezier(.2,.7,.2,1), transform .7s cubic-bezier(.2,.7,.2,1)}
+  .reveal.in{opacity:1; transform:none}
+  @media (prefers-reduced-motion:reduce){.reveal{opacity:1; transform:none; transition:none} .eyebrow .dot{animation:none} *{scroll-behavior:auto!important}}
+
+  /* ============ RESPONSIVE — tablet ============ */
+  @media (max-width:1024px){
+    .hero-grid{grid-template-columns:1fr; gap:36px}
+    .hero{padding:64px 0 48px}
+    .pillars{grid-template-columns:repeat(2,1fr)}
+    .pillars .pillar:nth-child(3){grid-column:1 / -1}
+    .feat-grid{grid-template-columns:repeat(2,1fr)}
+    .split{grid-template-columns:1fr; gap:36px}
+  }
+
+  /* ============ RESPONSIVE — mobile ============ */
+  @media (max-width:640px){
+    body{font-size:16px}
+    .wrap{padding:0 18px}
+    .sec{padding:54px 0}
+    .hero{padding:44px 0 36px}
+    .metrics{gap:18px 10px}
+    .metric{flex:1 1 40%}
+    .pillars{grid-template-columns:1fr}
+    .pillars .pillar:nth-child(3){grid-column:auto}
+    .feat-grid{grid-template-columns:1fr}
+    /* responsive table → stacked cards (keep description text, don't hide meaning) */
+    table.gw thead{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0)}
+    table.gw, table.gw tbody, table.gw tr{display:block; width:100%}
+    table.gw tr{border-bottom:1px solid var(--line); padding:14px 16px; position:relative}
+    table.gw tr:last-child{border-bottom:0}
+    table.gw td{display:block; border:0; padding:0; width:auto}
+    table.gw td.gname{font-size:15px; padding-right:110px}
+    table.gw td.gtools{position:absolute; top:14px; right:16px; width:auto; text-align:right}
+    table.gw td.gcap{font-size:13px; color:var(--text-2); margin-top:5px}
+    .hero .hero-actions .btn{flex:1 1 100%; text-align:center}
+    .cta-box{border-radius:20px}
+  }
+  @media (max-width:380px){ .metric{flex:1 1 100%} }
+</style>
+</head>
+<body>
+<a href="#value" class="skip-link">본문으로 건너뛰기</a>
+
+<!-- ===================== NAV ===================== -->
+<nav class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top" aria-label="Claude Code Usage Dashboard">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="#14130F"/>
+        <rect x="7" y="17" width="4" height="8" rx="1.5" fill="#2563EB"/>
+        <rect x="13" y="12" width="4" height="13" rx="1.5" fill="#0D9488"/>
+        <rect x="19" y="7" width="4" height="18" rx="1.5" fill="#D97757"/>
+        <circle cx="25.5" cy="7.5" r="2.6" fill="#FAF9F5"/>
+      </svg>
+      <b>Usage Dashboard</b><span class="mono">claude-code A/B</span>
+    </a>
+    <div class="nav-links">
+      <a href="#value">핵심 가치</a>
+      <a href="#features">기능</a>
+      <a href="#screens">화면</a>
+      <a href="#architecture">아키텍처</a>
+      <a href="#trust">보안</a>
+      <a href="https://github.com/whchoi98/claude-code-usage-dashboard" class="nav-cta">GitHub 보기</a>
+    </div>
+  </div>
+</nav>
+
+<!-- ===================== HERO ===================== -->
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <span class="eyebrow reveal"><span class="dot"></span> BEDROCK vs ENTERPRISE · A/B TELEMETRY</span>
+      <h1 class="hero-title reveal">AI 코딩 도입 효과,<br><em>감이 아니라 데이터</em>로.</h1>
+      <p class="hero-sub reveal">Claude Code가 스스로 내보내는 OpenTelemetry 텔레메트리를 ClickHouse에 적재해, Amazon Bedrock 그룹과 Claude Enterprise 그룹의 비용·도입률·생산성을 한 화면에서 비교합니다. 계측 코드 0줄.</p>
+      <div class="hero-actions reveal">
+        <a href="https://github.com/whchoi98/claude-code-usage-dashboard" class="btn btn-primary">GitHub에서 보기</a>
+        <a href="#architecture" class="btn btn-ghost">아키텍처 보기 →</a>
+      </div>
+      <div class="metrics reveal">
+        <div class="metric"><div class="v num">8</div><div class="l">대시보드 화면 (SPA)</div></div>
+        <div class="metric"><div class="v num">33</div><div class="l">API 엔드포인트 (읽기 전용 30)</div></div>
+        <div class="metric"><div class="v num">×3</div><div class="l">ClickHouse 레플리카 (HA)</div></div>
+        <div class="metric"><div class="v num">5<small>분</small></div><div class="l">최소 드릴다운 버킷</div></div>
+      </div>
+    </div>
+
+    <!-- A/B comparison figure -->
+    <aside class="hero-fig reveal" aria-label="Bedrock 대 Enterprise 그룹 비교 모티프">
+      <div class="cap">SESSION-SCOPED A/B</div>
+      <div class="cap2">세션 단위로 자동 판별된 두 그룹을 나란히 — 그림은 모티프이며 실제 수치는 대시보드가 보여줍니다.</div>
+      <svg class="glyph" viewBox="0 0 420 300" role="img" aria-label="bedrock과 enterprise 두 그룹의 KPI를 나란히 비교하는 막대 차트 모티프">
+        <g font-family="JetBrains Mono, monospace" font-size="11" fill="#5F5A4D">
+          <text x="316" y="24"><tspan fill="#2563EB">●</tspan> bedrock</text>
+          <text x="316" y="42"><tspan fill="#0D9488">●</tspan> enterprise</text>
+        </g>
+        <g stroke="#EDEBE4" stroke-width="1">
+          <line x1="36" y1="76" x2="404" y2="76"/>
+          <line x1="36" y1="128" x2="404" y2="128"/>
+          <line x1="36" y1="180" x2="404" y2="180"/>
+        </g>
+        <g>
+          <rect x="64" y="118" width="34" height="114" rx="5" fill="#2563EB"/>
+          <rect x="104" y="146" width="34" height="86" rx="5" fill="#0D9488"/>
+          <rect x="194" y="96" width="34" height="136" rx="5" fill="#2563EB"/>
+          <rect x="234" y="82" width="34" height="150" rx="5" fill="#0D9488"/>
+          <rect x="324" y="132" width="34" height="100" rx="5" fill="#2563EB"/>
+          <rect x="364" y="108" width="34" height="124" rx="5" fill="#0D9488"/>
+        </g>
+        <line x1="36" y1="232" x2="404" y2="232" stroke="#D7D3C7" stroke-width="1.6"/>
+        <g stroke="#D97757" stroke-width="1.8" fill="none" stroke-dasharray="5 6">
+          <line x1="36" y1="232" x2="404" y2="232"><animate attributeName="stroke-dashoffset" from="44" to="0" dur="2.8s" repeatCount="indefinite"/></line>
+        </g>
+        <g font-family="JetBrains Mono, monospace" font-size="11.5" fill="#5F5A4D" text-anchor="middle">
+          <text x="101" y="256">비용/유저</text>
+          <text x="231" y="256">수락률</text>
+          <text x="361" y="256">LOC/1M tok</text>
+        </g>
+        <g font-family="JetBrains Mono, monospace" font-size="10.5" fill="#8E4830" text-anchor="middle">
+          <text x="210" y="284">세션 경계 diff로 계산된 정확한 증분</text>
+        </g>
+      </svg>
+    </aside>
+  </div>
+</header>
+
+<!-- ===================== VALUE / PILLARS ===================== -->
+<section class="sec" id="value">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div class="kicker">왜 이 대시보드인가</div>
+      <h2>같은 텔레메트리, <em>다른 정확도</em>.</h2>
+      <p>Claude Code는 세션 누적 카운터를 ~30초마다 다시 내보냅니다. 그대로 합산하면 토큰 총합이 실제의 100배 넘게 부풀고(실측 1,600억 토큰), 그룹 판별을 유저 단위로 하면 세션마다 인증을 바꾸는 참가자를 오판합니다. 이 대시보드는 그 두 함정을 쿼리 레이어에서 구조적으로 해결합니다.</p>
+    </div>
+    <div class="pillars">
+      <article class="pillar reveal">
+        <div class="pn">01</div>
+        <div class="ic">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 3v18h18"/><path d="M7 15l3-6 3 4 4-9"/></svg>
+        </div>
+        <h3>세션 경계 정밀 diff</h3>
+        <p>incFlat / incBucketed 헬퍼가 Prometheus increase()처럼 세션×시리즈 경계에서 누적값을 diff — 100배 이상 과대집계를 차단하고, INSERT 시점에 미리 계산한 SeriesKey로 쿼리를 11배(1.2s→0.11s) 앞당깁니다.</p>
+      </article>
+      <article class="pillar reveal">
+        <div class="pn">02</div>
+        <div class="ic">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 3H4v7h5zM20 3h-5v7h5zM9 14H4v7h5zM20 14h-5v7h5z"/></svg>
+        </div>
+        <h3>세션 단위 A/B 자동 판별</h3>
+        <p>배포 시점 실험 플래그 없음 — Bedrock 스타일 모델명과 organization.id 관측만으로 세션마다 bedrock / enterprise를 추론합니다. 한 사람이 세션마다 인증 방식을 바꿔도 정확합니다.</p>
+      </article>
+      <article class="pillar reveal">
+        <div class="pn">03</div>
+        <div class="ic">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M9 9h6M9 12h4"/></svg>
+        </div>
+        <h3>안전한 AI 분석 — Ask Claude</h3>
+        <p>Amazon Bedrock 기반 어시스턴트가 read-only SQL을 직접 작성·실행해 임의의 사용량 질문에 답합니다. 문자열 sanitizer + ClickHouse readonly 이중 샌드박스, 실행한 SQL까지 투명하게 공개.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== FEATURES ===================== -->
+<section class="sec" id="features" style="padding-top:0">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div class="kicker">기능</div>
+      <h2>비용부터 생산성까지, <em>빠짐없이</em>.</h2>
+      <p>수집 → 판정 → 집계 → 시각화 전 구간이 하나의 arm64 Docker 이미지와 ClickHouse 클러스터 위에서 동작합니다.</p>
+    </div>
+    <div class="feat-grid">
+      <div class="feat reveal">
+        <div class="fic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+        <h3>비용 breakdown</h3>
+        <p>실측 토큰 × 12개 모델 단가표로 계산한 비용과 Claude Code 자체 보고 비용을 비교. 캐시 4개 티어(input/cacheRead/cacheWrite/output), $/LOC · $/커밋, 이전 기간 대비까지.</p>
+        <span class="tag">computed vs reported · 12 models</span>
+      </div>
+      <div class="feat reveal">
+        <div class="fic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+        <h3>도입 &amp; 생산성 KPI</h3>
+        <p>DAU/WAU/MAU와 고착도(stickiness), 코드 수락률(도구별 세분화), 프롬프트당 툴 호출(agenticness), LOC·커밋·PR을 토큰으로 정규화한 생산성, 가중 합성 생산성 점수.</p>
+        <span class="tag">stickiness · accept rate · agenticness</span>
+      </div>
+      <div class="feat reveal">
+        <div class="fic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></div>
+        <h3>드래그 줌 &amp; 전역 필터</h3>
+        <p>어느 차트든 구간을 드래그하면 페이지 전체가 그 구간으로 줌 — 5분 버킷까지 자동 해상도 조절. 그룹/유저/모델 필터와 날짜 범위는 8개 화면이 모두 공유합니다.</p>
+        <span class="tag">5m~1d resolution ladder · global range</span>
+      </div>
+      <div class="feat reveal">
+        <div class="fic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><circle cx="12" cy="10" r="1"/><circle cx="8" cy="10" r="1"/><circle cx="16" cy="10" r="1"/></svg></div>
+        <h3>Ask Claude 어시스턴트</h3>
+        <p>플로팅 위젯 + 전용 Analytics 화면. SSE 스트리밍으로 답하며 에이전트의 thinking과 실행한 SQL을 접이식 trace로 공개. 4개 카테고리 9종 사전 분석 프롬프트 내장.</p>
+        <span class="tag">Bedrock ConverseStream · SQL trace</span>
+      </div>
+      <div class="feat reveal">
+        <div class="fic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13 2L3 14h7l-1 8 10-12h-7z"/></svg></div>
+        <h3>응답 캐시 &amp; 워머</h3>
+        <p>30개 데이터 라우트 중 27개를 서버가 120초 주기로 미리 조회해 캐시를 데워둡니다. TTL 320초 · LRU 2,000 엔트리 · in-flight dedup으로 첫 방문자도 즉시 응답.</p>
+        <span class="tag">27 pre-warmed routes · dedup</span>
+      </div>
+      <div class="feat reveal">
+        <div class="fic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg></div>
+        <h3>수집 단계 프라이버시</h3>
+        <p>컬렉터가 공식 8개 claude_code.* 메트릭만 화이트리스트로 통과시키고, 프롬프트 본문(prompt/prompt_text)은 전송 전에 삭제. 이메일 PII 마스킹은 토글로 제공.</p>
+        <span class="tag">8-metric whitelist · prompt scrub</span>
+      </div>
+      <div class="feat reveal">
+        <div class="fic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 8a9 9 0 1 0-9 9"/><path d="M12 4v4M12 12l4 2"/><path d="M17 17l2 2 4-4" transform="translate(-2,0)"/></svg></div>
+        <h3>hot/cold 스토리지 &amp; 백업</h3>
+        <p>EBS gp3 hot 티어에서 시작해 메트릭 90일·로그 45일 후 S3 cold로 자동 이동, 이후 TTL 삭제. 매일 03:00 KST ClickHouse 네이티브 백업이 S3에 30일 보관됩니다.</p>
+        <span class="tag">TTL tiering · daily native backup</span>
+      </div>
+      <div class="feat reveal">
+        <div class="fic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 9h18M8 13h3"/></svg></div>
+        <h3>rollup으로 빠른 그룹 판별</h3>
+        <p>세션→그룹 판별 CTE는 원본이 아니라 ~86배 작은 시간별 rollup 테이블을 읽어 모든 쿼리 앞에 저렴하게 붙습니다. 4시간 이하 좁은 구간은 원본 정밀 diff로 자동 폴백.</p>
+        <span class="tag">hourly rollup ~86x smaller</span>
+      </div>
+      <div class="feat reveal">
+        <div class="fic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/></svg></div>
+        <h3>Graviton arm64 단일 이미지</h3>
+        <p>Express 하나가 API와 빌드된 SPA를 함께 서빙하는 단일 arm64 Docker 이미지. Karpenter가 m8g.xlarge Graviton 노드를 프로비저닝하고, 서버 프로덕션 의존성은 단 4개.</p>
+        <span class="tag">single image · 4 prod deps</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== SCREENS ===================== -->
+<section class="sec" id="screens" style="padding-top:0">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div class="kicker">화면 구성</div>
+      <h2>8개 화면, <em>하나의 컨텍스트</em>.</h2>
+      <p>모든 화면이 같은 날짜 범위·그룹·유저·모델 필터를 공유합니다. 어디서 줌하든 나머지가 따라옵니다.</p>
+    </div>
+    <div class="gw-wrap reveal">
+      <table class="gw">
+        <caption class="sr-only">대시보드 8개 화면과 각 화면이 보여주는 내용</caption>
+        <thead><tr><th>화면</th><th class="gcap">보여주는 것</th><th class="gtools">경로</th></tr></thead>
+        <tbody>
+          <tr><td class="gname">Overview</td><td class="gcap">KPI 요약 · 활성 사용자 · 토큰 시계열 · 캐시 효율 · 모델 분포</td><td class="gtools">/</td></tr>
+          <tr><td class="gname">Executive</td><td class="gcap">원페이지 경영 리포트 — KPI 타일 11개 · 생산성 점수 게이지</td><td class="gtools">/exec</td></tr>
+          <tr><td class="gname">Trends</td><td class="gcap">DAU / WAU / MAU · 고착도(stickiness) 추이</td><td class="gtools">/trends</td></tr>
+          <tr><td class="gname">Productivity</td><td class="gcap">토큰 정규화 생산성 · 수락률 · agenticness · 활성 시간</td><td class="gtools">/productivity</td></tr>
+          <tr><td class="gname">Usage</td><td class="gcap">Tool · MCP · Skill 사용 분포</td><td class="gtools">/usage</td></tr>
+          <tr><td class="gname">Users</td><td class="gcap">리더보드 · 유저 상세 드로어(13주×7일 활동 히트맵)</td><td class="gtools">/users</td></tr>
+          <tr><td class="gname">Cost</td><td class="gcap">모델별 · 유저×모델별 · 캐시 티어별 비용, 기간 비교</td><td class="gtools">/cost</td></tr>
+          <tr><td class="gname">Analytics</td><td class="gcap">Ask Claude 분석 에이전트 · 사전 프롬프트 9종</td><td class="gtools">/analytics</td></tr>
+        </tbody>
+      </table>
+      <div class="gw-foot">
+        <span class="pill orange">bedrock vs enterprise 나란히 비교 · 세션 단위 자동 판별</span>
+        <span class="pill">공유 차트 컴포넌트 8종 (Recharts + 커스텀 SVG)</span>
+        <span class="pill">클릭 정렬 테이블 · 드릴다운</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== ARCHITECTURE ===================== -->
+<section class="sec arch" id="architecture">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div class="kicker">아키텍처 (Terraform · EKS Graviton · ClickHouse)</div>
+      <h2>공개 로드밸런서 <em>없는</em> 파이프라인.</h2>
+      <p>대시보드도, 텔레메트리 수집도 CloudFront VPC Origin → 내부 NLB 경로 하나뿐입니다. Claude Code는 ClickHouse에 직접 쓰지 않습니다 — 로컬 OTel Collector가 유일한 통로입니다.</p>
+    </div>
+
+    <figure class="arch-figure reveal" aria-label="Claude Code Usage Dashboard 아키텍처 다이어그램">
+      <img src="ccdash-arch.svg" loading="lazy" alt="아키텍처 다이어그램 — Claude Code CLI가 OTLP로 로컬 OTel Collector에 내보내고, Collector가 TLS로 CloudFront VPC Origin과 내부 NLB를 거쳐 EKS Graviton 위 ClickHouse 3레플리카에 적재. 운영자 브라우저는 CloudFront를 거쳐 Dashboard(Express+SPA)에 접속하고, Dashboard는 read-only SQL로 ClickHouse를 조회하며 Ask Claude 요청은 Amazon Bedrock으로, ClickHouse cold 데이터와 백업은 S3로 흐른다" />
+    </figure>
+    <p class="arch-rot-hint reveal">모바일에서는 가로 다이어그램을 세로로 회전해 보여드립니다.</p>
+
+    <div class="arch-note reveal">
+      <span><b>수집 흐름</b> Claude Code CLI → OTel Collector → CloudFront → 내부 NLB → ClickHouse ×3 → S3 cold</span>
+      <span><b>서빙 흐름</b> 브라우저 → CloudFront → 내부 NLB → Dashboard → (ClickHouse · Bedrock)</span>
+    </div>
+    <div class="kicker how-kicker reveal">동작 원리</div>
+    <ol class="how-steps">
+      <li class="reveal"><b>수집</b>Claude Code CLI가 네이티브 OTel export로 로컬 OTel Collector(OTLP gRPC, 127.0.0.1:4317)에 보냅니다. Collector는 공식 8개 메트릭만 통과시키고 프롬프트 본문을 삭제한 뒤 TLS로 전송합니다.</li>
+      <li class="reveal"><b>적재</b>CloudFront VPC Origin → 내부 NLB를 거쳐 ClickHouse(Altinity Operator, ReplicatedMergeTree 레플리카 3 + Keeper 3)에 INSERT됩니다. hot EBS에서 시작해 TTL로 S3 cold 티어로 이동합니다.</li>
+      <li class="reveal"><b>판정 · 집계</b>Dashboard(Express) 쿼리 레이어가 세션 경계 diff(incFlat/incBucketed)로 정확한 증분을 계산하고, ~86배 작은 시간별 rollup으로 각 세션을 bedrock/enterprise로 판별합니다.</li>
+      <li class="reveal"><b>시각화 · 질의</b>React SPA 8개 화면이 드래그 줌과 전역 필터로 데이터를 탐색하고, Ask Claude가 Amazon Bedrock에서 read-only SQL을 작성·실행해 임의의 질문에 답합니다.</li>
+    </ol>
+    <div class="arch-dl reveal">
+      <a href="ccdash-arch.drawio" class="btn btn-ghost" download>다이어그램 원본 (draw.io) 내려받기 ↓</a>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== TRUST / STACK ===================== -->
+<section class="sec" id="trust">
+  <div class="wrap split">
+    <div>
+      <div class="sec-head reveal" style="margin-bottom:28px">
+        <div class="kicker">보안 자세</div>
+        <h2>읽기만 하기에 <em>안전한</em> 관측.</h2>
+        <p>API 표면은 구조적으로 읽기 전용입니다. 유일하게 쓰기에 가까운 표면 — Ask Claude의 SQL 실행 — 은 서로 독립적인 두 겹의 방어 뒤에 있습니다.</p>
+      </div>
+      <ul class="checklist">
+        <li class="reveal"><span class="ci"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6L9 17l-5-5"/></svg></span><div><h4>공개 로드밸런서 없음</h4><p>CloudFront VPC Origin → 내부 NLB(TCP passthrough)만 존재. NLB 보안그룹은 CloudFront origin-facing prefix list에서 오는 443만 허용합니다.</p></div></li>
+        <li class="reveal"><span class="ci"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6L9 17l-5-5"/></svg></span><div><h4>이중 SQL 샌드박스</h4><p>sanitizeSql이 단일 SELECT/WITH만 허용하고 테이블 함수(SSRF 벡터)를 차단, ClickHouse readonly 계정이 독립적으로 한 번 더 막습니다. 최대 200행 · 30초 · IP당 분당 10회.</p></div></li>
+        <li class="reveal"><span class="ci"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6L9 17l-5-5"/></svg></span><div><h4>수집 프라이버시</h4><p>공식 8개 메트릭 화이트리스트, 프롬프트 본문은 수집 단계에서 삭제. 이메일 마스킹(PII_MASK_ENABLED)은 표준 Terraform 배포에서 기본 ON입니다.</p></div></li>
+        <li class="reveal"><span class="ci"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6L9 17l-5-5"/></svg></span><div><h4>최소 권한 IRSA</h4><p>S3는 ClickHouse ServiceAccount에만, Bedrock 호출은 대시보드 전용 역할에만. 전체 대시보드는 Basic Auth로 게이트되고(/healthz 제외), 채팅은 인증 미설정 시 fail-closed.</p></div></li>
+      </ul>
+    </div>
+
+    <div class="stack-card reveal">
+      <div class="kicker">기술 스택</div>
+      <h2 style="font-size:22px; margin-bottom:20px">검증된 오픈소스 + AWS 매니지드.</h2>
+      <div class="stack">
+        <span class="s"><b>Data</b> ClickHouse · Altinity Operator</span>
+        <span class="s"><b>Ingest</b> OpenTelemetry Collector</span>
+        <span class="s"><b>Server</b> Node.js 24 · Express (ESM)</span>
+        <span class="s"><b>Web</b> React 18 · Vite · Tailwind · Recharts</span>
+        <span class="s"><b>AI</b> Amazon Bedrock (ConverseStream)</span>
+        <span class="s"><b>Compute</b> EKS · Karpenter · Graviton</span>
+        <span class="s"><b>Edge</b> CloudFront VPC Origin · Route 53</span>
+        <span class="s"><b>Storage</b> S3 · EBS gp3 · ECR</span>
+        <span class="s"><b>IaC</b> Terraform</span>
+        <span class="s"><b>CI</b> GitHub Actions 멀티 AI 리뷰</span>
+      </div>
+      <div style="margin-top:26px; padding-top:22px; border-top:1px solid var(--line); display:flex; gap:24px; flex-wrap:wrap">
+        <div><div class="metric"><div class="v num" style="font-size:26px">×3</div><div class="l">ReplicatedMergeTree HA</div></div></div>
+        <div><div class="metric"><div class="v num" style="font-size:26px">arm64</div><div class="l">Graviton 단일 아키텍처</div></div></div>
+        <div><div class="metric"><div class="v num" style="font-size:26px">4</div><div class="l">서버 프로덕션 의존성</div></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== CLOSING CTA ===================== -->
+<section class="wrap cta" id="start">
+  <div class="cta-box reveal">
+    <h2>우리 팀의 Claude Code, <em>숫자로</em> 볼 준비 되셨나요?</h2>
+    <p>Terraform 한 번으로 파이프라인 전체가 올라갑니다. 컬렉터 설정부터 대시보드 배포, 런북까지 저장소에 전부 있습니다.</p>
+    <div class="hero-actions" style="justify-content:center">
+      <a href="https://github.com/whchoi98/claude-code-usage-dashboard" class="btn btn-primary">GitHub 저장소 →</a>
+      <a href="#architecture" class="btn btn-ghost">아키텍처 다시 보기</a>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== FOOTER ===================== -->
+<footer>
+  <div class="wrap foot-in">
+    <div class="brand" style="gap:9px">
+      <svg class="mark" style="width:24px;height:24px" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="#14130F"/>
+        <rect x="7" y="17" width="4" height="8" rx="1.5" fill="#2563EB"/>
+        <rect x="13" y="12" width="4" height="13" rx="1.5" fill="#0D9488"/>
+        <rect x="19" y="7" width="4" height="18" rx="1.5" fill="#D97757"/>
+        <circle cx="25.5" cy="7.5" r="2.6" fill="#FAF9F5"/>
+      </svg>
+      <span>Claude Code Usage Dashboard — Bedrock vs Enterprise A/B 텔레메트리</span>
+    </div>
+    <div class="mono">ClickHouse · OpenTelemetry · EKS Graviton · Amazon Bedrock · Terraform</div>
+    <div>AWS Workshop Studio A/B 시나리오용 내부 도구입니다. 화면 구성과 수치 기준은 저장소 문서(docs/)를 따릅니다.</div>
+  </div>
+</footer>
+
+<script>
+  // respect reduced-motion for SVG SMIL (CSS can't disable <animate>)
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.querySelectorAll('svg animate, svg animateTransform').forEach(a=>a.remove());
+  }
+  // staggered hero load
+  document.querySelectorAll('.hero .reveal').forEach((el,i)=>{
+    el.style.transitionDelay=(i*90)+'ms';
+  });
+  requestAnimationFrame(()=>document.querySelectorAll('.hero .reveal').forEach(el=>el.classList.add('in')));
+
+  // scroll reveal
+  const io=new IntersectionObserver((entries)=>{
+    entries.forEach(e=>{ if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target);} });
+  },{threshold:.12, rootMargin:'0px 0px -8% 0px'});
+  document.querySelectorAll('.reveal:not(.in)').forEach((el)=>{
+    if(!el.closest('.hero')){ io.observe(el); }
+  });
+</script>
+</body>
+</html>
