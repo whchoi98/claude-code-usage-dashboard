@@ -1,14 +1,20 @@
-// Bedrock/Anthropic per-1M-token USD 단가. cacheWrite = 입력 단가×1.25(5분 TTL), cacheRead = 입력 단가×0.1.
+// Bedrock/Anthropic per-1M-token USD 단가. cacheWrite = 입력 단가×1.25(5분 TTL), cacheRead = 입력 단가×0.1
+// (Sonnet 5.5/5.6은 ×0.05).
 // Bedrock cross-region(us./global./eu./apac.) 추론 프로파일은 기본 모델과 동일 단가.
 const PRICING = {
   "claude-sonnet-4-5": { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 },
   "claude-sonnet-4-6": { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
+  "claude-sonnet-5-6": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
   "claude-sonnet-5": { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 },
   "claude-opus-4-5": { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
   "claude-opus-4-6": { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
   "claude-opus-4-7": { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
   "claude-opus-4-8": { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
   "claude-opus-5": { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
+  // 프롬프트 100K 토큰 이하 단가. 초과 요청은 5배(0.5/2.5/0.625/0.05)지만 여기 오는 행은 모델별
+  // 토큰 합계라 요청 크기를 알 수 없어 기본 단가로만 계산한다(초과 요청은 과소 계상).
+  "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
   "claude-haiku-4-5": { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 },
   "claude-haiku-3-5": { input: 0.8, output: 4, cacheWrite: 1, cacheRead: 0.08 },
   "claude-3-5-haiku": { input: 0.8, output: 4, cacheWrite: 1, cacheRead: 0.08 },

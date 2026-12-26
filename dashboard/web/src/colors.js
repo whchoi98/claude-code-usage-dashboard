@@ -27,6 +27,8 @@ export function colorFor(group) {
 // 미학을 우선했다(사용자 명시 지시) — 계열 구분은 유지되지만 색각이상 분리는 이전보다 약할
 // 수 있음, 범례·툴팁이 여전히 보조 인코딩이라 식별엔 문제없음. 키는 normModel() 정규화 후 이름.
 const MODEL_COLOR = {
+  "claude-sonnet-5-6": "#4252C2",
+  "claude-sonnet-5-5": "#5767D2",
   "claude-sonnet-5": "#6C7CE0",
   "claude-sonnet-4-6": "#93A0EC",
   "claude-sonnet-4-5": "#B7C0F5",
@@ -35,6 +37,7 @@ const MODEL_COLOR = {
   "claude-opus-4-7": "#F5C09B",
   "claude-opus-4-6": "#FAD8BE",
   "claude-opus-4-5": "#FDEADB",
+  "claude-haiku-5-5": "#59B081",
   "claude-haiku-4-5": "#7FC9A0",
   "claude-haiku-3-5": "#A8DCC0",
   "claude-3-5-haiku": "#A8DCC0",
@@ -75,12 +78,15 @@ const VERSION_RANK = {
   "claude-opus-4-7": 2,
   "claude-opus-4-6": 3,
   "claude-opus-4-5": 4,
-  "claude-sonnet-5": 0,
-  "claude-sonnet-4-6": 1,
-  "claude-sonnet-4-5": 2,
-  "claude-haiku-4-5": 0,
-  "claude-haiku-3-5": 1,
-  "claude-3-5-haiku": 1,
+  "claude-sonnet-5-6": 0,
+  "claude-sonnet-5-5": 1,
+  "claude-sonnet-5": 2,
+  "claude-sonnet-4-6": 3,
+  "claude-sonnet-4-5": 4,
+  "claude-haiku-5-5": 0,
+  "claude-haiku-4-5": 1,
+  "claude-haiku-3-5": 2,
+  "claude-3-5-haiku": 2,
 };
 
 export function modelLegendRank(model) {
@@ -110,8 +116,8 @@ const TEAL_RAMP = ["#0F6B57", "#128577", "#01A88D", "#39C2B0", "#8FDFD1", "#D2F3
 // 그룹 안에서 조각(모델/캐시 티어/토큰 타입)을 몇 단계 밝기로 나눌지 — 데이터 등장 순서가
 // 아니라 고정된 라벨/모델 목록에서의 위치로 정해야 필터·기간이 바뀌어도 흔들리지 않는다.
 // 현재 활성 6모델(fable-5/opus-5/opus-4-8/sonnet-5/sonnet-4-5/haiku-4-5)이 정확히 6단계 램프를
-// 채우고, 활성 도메인 밖의 구버전은 같은 계열의 가장 가까운 활성 버전 슬롯을 재사용한다(램프
-// 길이가 유한하므로 구버전끼리는 명도가 겹칠 수 있음 — 실데이터에 안 나오면 문제 없음).
+// 채우고, 목록 밖의 버전은 같은 계열의 가장 가까운 버전 슬롯을 재사용한다(램프 길이가
+// 유한하므로 sonnet-5/5-5/5-6처럼 같은 슬롯을 쓰는 버전끼리는 명도가 같다 — 범례로 구분).
 const GROUP_MODEL_ORDER = [
   "claude-fable-5",
   "claude-opus-5",
@@ -124,7 +130,10 @@ const GROUP_MODEL_ALIAS = {
   "claude-opus-4-7": "claude-opus-4-8",
   "claude-opus-4-6": "claude-opus-4-8",
   "claude-opus-4-5": "claude-opus-4-8",
+  "claude-sonnet-5-6": "claude-sonnet-5",
+  "claude-sonnet-5-5": "claude-sonnet-5",
   "claude-sonnet-4-6": "claude-sonnet-4-5",
+  "claude-haiku-5-5": "claude-haiku-4-5",
   "claude-haiku-3-5": "claude-haiku-4-5",
   "claude-3-5-haiku": "claude-haiku-4-5",
 };

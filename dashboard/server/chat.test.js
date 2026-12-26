@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeSql, maskEmailValues, maskEmailText, capToolResultJson, classifyChatError, SCHEMA_CONTEXT, SYSTEM } from "./chat.js";
+import { EventEmitter } from "node:events";
+import { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";
+import { sanitizeSql, maskEmailValues, maskEmailText, capToolResultJson, classifyChatError, handleChat, SCHEMA_CONTEXT, SYSTEM } from "./chat.js";
 import { GROUP_CTE } from "./grouping.js";
 import { PRICING_PROMPT_TABLE, normalizeModelId } from "./pricing.js";
 import { normModel } from "./queries.js";
@@ -339,4 +341,63 @@ test("classifyChatError maps known AWS error names to distinct Korean messages",
   assert.match(unknown, /요청을 처리하지 못했습니다/);
   assert.notEqual(throttled, denied);
   assert.notEqual(denied, unknown);
+});
+
+// handleChat을 가짜 Bedrock 스트림으로 돌려 요청 본문과 SSE를 함께 모은다. SQL은 sanitizeSql이
+// 거부하는 문장이라 ClickHouse에 접속하지 않고 툴 결과(오류)만 만들어진다.
+async function runChatWithTurns(t, turns) {
+  const requests = [];
+  t.mock.method(BedrockRuntimeClient.prototype, "send", async (cmd) => {
+    requests.push(structuredClone(cmd.input));
+    const events = turns[Math.min(requests.length, turns.length) - 1];
+    return { stream: (async function* () { yield* events; })() };
+  });
+  const res = Object.assign(new EventEmitter(), {
+    body: "",
+    writableEnded: false,
+    writeHead() {},
+    write(chunk) { this.body += chunk; },
+    end() { this.writableEnded = true; },
+  });
+  await handleChat({ ip: `test-${t.name}`, body: { messages: [{ role: "user", content: "질문" }] } }, res);
+  return { requests, sse: res.body };
+}
+const TOOL_TURN = [
+  { contentBlockDelta: { delta: { reasoningContent: { text: "생각" } } } },
+  { contentBlockDelta: { delta: { reasoningContent: { signature: "sig" } } } },
+  { contentBlockStop: {} },
+  { contentBlockStart: { start: { toolUse: { toolUseId: "t1", name: "run_sql" } } } },
+  { contentBlockDelta: { delta: { toolUse: { input: JSON.stringify({ sql: "DROP TABLE x" }) } } } },
+  { contentBlockStop: {} },
+  { messageStop: { stopReason: "tool_use" } },
+];
+const TEXT_TURN = [
+  { contentBlockDelta: { delta: { text: "최종 답변" } } },
+  { contentBlockStop: {} },
+  { messageStop: { stopReason: "end_turn" } },
+];
+
+// 마무리 호출에서 toolConfig를 빼면 Converse가 "The toolConfig field must be defined"로 거부한다.
+test("handleChat keeps toolConfig on the wrap-up call and tells the model to stop querying", async (t) => {
+  const { requests, sse } = await runChatWithTurns(t, [TOOL_TURN, TOOL_TURN, TOOL_TURN, TOOL_TURN, TEXT_TURN]);
+  assert.equal(requests.length, 5);
+  for (const r of requests) {
+    assert.ok(r.toolConfig);
+    assert.equal(r.additionalModelRequestFields.output_config.effort, "medium");
+    assert.equal(r.inferenceConfig.temperature, undefined);
+  }
+  // 추론 블록은 signature까지 그대로 돌려보내고 본문(text 이벤트)에는 섞지 않는다.
+  assert.deepEqual(requests[1].messages[1].content[0], { reasoningContent: { reasoningText: { text: "생각", signature: "sig" } } });
+  assert.doesNotMatch(sse, /event: text\ndata: [^\n]*생각/);
+  const last = requests[4].messages.at(-1);
+  assert.equal(last.role, "user");
+  assert.ok(last.content[0].toolResult);
+  assert.match(last.content.at(-1).text, /더 호출하지 말고/);
+  assert.match(sse, /최종 답변/);
+  assert.match(sse, /event: done/);
+});
+
+test("handleChat tells the user when a turn ends without any text (e.g. refusal)", async (t) => {
+  const { sse } = await runChatWithTurns(t, [[{ messageStop: { stopReason: "refusal" } }]]);
+  assert.match(sse, /답변을 만들지 못했습니다/);
 });

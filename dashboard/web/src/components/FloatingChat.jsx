@@ -40,7 +40,7 @@ export function FloatingChat() {
           <div className="flex items-center justify-between border-b border-ink-100 px-4 py-3">
             <div>
               <div className="text-[14px] font-semibold text-ink-800">Ask Claude</div>
-              <div className="text-[11px] text-ink-400">sonnet-5 · ClickHouse 직접 조회</div>
+              <div className="text-[11px] text-ink-400">sonnet-5-6 · ClickHouse 직접 조회</div>
             </div>
             <button onClick={stop} className="rounded-md p-1 text-ink-400 hover:bg-ink-100">
               <X size={16} />

@@ -24,6 +24,15 @@ test("priceFor covers claude-opus-5 in both observed raw forms", () => {
   assert.equal(priceFor("claude-opus-5").output, 25);
 });
 
+// sonnet-5-5/5-6, haiku-5-5 — 단가표에 없으면 unpriced로 새고, "claude-sonnet-5" 단가로
+// 뭉뚱그려져도 안 된다(버전마다 단가가 다르다).
+test("priceFor covers sonnet-5-5, sonnet-5-6 and haiku-5-5 in Bedrock and bare forms", () => {
+  for (const id of ["claude-sonnet-5-5", "claude-sonnet-5-6", "global.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6[1m]"]) {
+    assert.deepEqual(priceFor(id), { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 }, id);
+  }
+  assert.deepEqual(priceFor("global.anthropic.claude-haiku-5-5"), { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 });
+});
+
 test("withComputedCost multiplies token sums by per-type unit price", () => {
   const rows = [
     {

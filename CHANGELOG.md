@@ -33,6 +33,8 @@ This project has not been tagged yet — everything below is unreleased.
   straddle both auth methods being misattributed entirely to one group
 - Normalize Bedrock model IDs (strip region/date/version suffixes) so the same model shows as
   one row in cost/usage breakdowns instead of splitting across region/snapshot variants
+- Move the "Ask Claude" default model to Claude Sonnet 5.6 (`CHAT_MODEL_ID`, `chat_model_id`), and
+  add Sonnet 5.5, Sonnet 5.6 and Haiku 5.5 to the price and color tables
 
 ### Fixed
 - Fix cumulative OTel counter double-counting; price cost from real token usage instead of
@@ -40,6 +42,8 @@ This project has not been tagged yet — everything below is unreleased.
 - Fix infra bugs found during a real `terraform apply`
 - Fix `$/LOC` cost-efficiency figures being diluted by removed-line counts, and users who
   only used unpriced models ranking as falsely "most efficient" at `$0/LOC`
+- Fix "Ask Claude" failing with a ValidationException on the wrap-up call after the query budget
+  is used up
 
 [Unreleased]: https://github.com/Atom-oh/claude-code-usage-dashboard/compare/9442d29...HEAD
 
@@ -73,6 +77,8 @@ This project has not been tagged yet — everything below is unreleased.
   세션이 한쪽 그룹으로 통째로 잘못 귀속되던 문제 해결
 - Bedrock 모델 ID 정규화(리전/날짜/버전 접미사 제거) — 같은 모델이 리전·스냅샷별로 나뉘어
   보이던 비용/사용량 breakdown을 한 행으로 통합
+- "Ask Claude" 기본 모델을 Claude Sonnet 5.6으로 변경(`CHAT_MODEL_ID`, `chat_model_id`); 단가표와
+  색상표에 Sonnet 5.5, Sonnet 5.6, Haiku 5.5 추가
 
 ### Fixed
 - 누적 OTel 카운터 이중집계 수정; Claude Code 자체 보고 추정치 대신 실측 토큰 사용량으로
@@ -80,5 +86,6 @@ This project has not been tagged yet — everything below is unreleased.
 - 실제 `terraform apply` 과정에서 발견된 인프라 버그 수정
 - 삭제된 라인 수가 섞여 낮게 나오던 `$/LOC` 비용 효율 지표, 미산정 모델만 쓴 유저가
   `$0/LOC`로 "가장 효율적"에 잘못 랭크되던 문제 수정
+- 조회 횟수를 다 쓴 뒤의 마무리 호출이 ValidationException으로 실패하던 "Ask Claude" 문제 수정
 
 [Unreleased]: https://github.com/Atom-oh/claude-code-usage-dashboard/compare/9442d29...HEAD

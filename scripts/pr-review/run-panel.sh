@@ -38,7 +38,7 @@ SLOT="$WORK/slot"; RESP="$WORK/responded.txt"; : > "$RESP"
 rm -f "$WORK/coverage-severe.flag" "$WORK/kiro-diff-truncated.flag"
 T="${PANEL_TIMEOUT:-300}"
 RETRIES="${PANEL_RETRIES:-3}"
-KIRO_MODELS=("claude-opus-5:kiro-opus" "gpt-5.6-terra:kiro-gpt" "glm-5:kiro-glm")
+KIRO_MODELS=("claude-opus-5:kiro-opus" "gpt-6.1-terra:kiro-gpt" "glm-5:kiro-glm")
 
 shopt -s nullglob
 LENS_FILES=("$LENSES_DIR"/*.txt)
@@ -113,8 +113,8 @@ for lens_file in "${LENS_FILES[@]}"; do
   LENS_PROMPT="$(cat "$lens_file")"
 
   # Codex 셀 (Bedrock, config.toml — 모델 문자열은 이 repo 코드가 아니라 러너 이미지의
-  # ~/.codex/config.toml 이 결정하며, 그 값이 gpt-5.6-sol; KIRO_MODELS 의 gpt-5.6-terra 와는
-  # 별개 문자열 — 둘 다 gpt-5.6 계열이지만 Kiro 의 cross-vendor 라우터 카탈로그와 Codex 자체
+  # ~/.codex/config.toml 이 결정하며, 그 값이 gpt-5.6-sol; KIRO_MODELS 의 gpt-6.1-terra 와는
+  # 별개 문자열 — 세대도 다르고, Kiro 의 cross-vendor 라우터 카탈로그와 Codex 자체
   # Bedrock-mantle 카탈로그가 서로 다른 alias 를 매핑하므로, 하나가 다른 하나의 오타/drift가
   # 아니다). --skip-git-repo-check 필수. AWS_REGION 강제:
   # gpt-5.6-sol(bedrock-mantle)는 In-Region(us-east-1) 만 지원 — 잡 region 무관하게 고정.

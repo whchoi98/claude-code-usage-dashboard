@@ -5,7 +5,7 @@ import { normModel } from "./queries.js";
 import { PRICING_PROMPT_TABLE } from "./pricing.js";
 
 // Ask Claude — Bedrock ConverseStream + run_sql 툴콜 루프 (whchoi98 대시보드의 Analyze 상당,
-// 대상 저장소만 Athena → 우리 ClickHouse). 모델 기본값은 sonnet-5이고 CHAT_MODEL_ID로 바꿀 수 있다.
+// 대상 저장소만 Athena → 우리 ClickHouse). 모델 기본값은 sonnet-5-6이고 CHAT_MODEL_ID로 바꿀 수 있다.
 // 신뢰 경계: run_sql은 basic auth(index.js) 통과자 전원에게 claude_code.* 전 컬럼(UserEmail,
 // Attributes 등 raw telemetry 포함) 읽기를 허용한다 — SYSTEM 프롬프트가 안내하는 컬럼 목록은
 // 힌트일 뿐 권한 경계가 아니다. 다만 화면 노출(개인정보) 관점에서는 다른 curated API처럼
@@ -87,7 +87,7 @@ export function maskEmailValues(rows) {
 // "1"만 받으면 PII_MASK_ENABLED=true로 쓴 오타가 조용히 OFF로 떨어져 공개 배포에서 원본이
 // 노출된다(리뷰 지적) — 둘 다 받는다.
 export const piiMaskEnabled = ["1", "true"].includes((process.env.PII_MASK_ENABLED || "").toLowerCase());
-const MODEL_ID = process.env.CHAT_MODEL_ID || "global.anthropic.claude-sonnet-5";
+const MODEL_ID = process.env.CHAT_MODEL_ID || "global.anthropic.claude-sonnet-5-6";
 const MAX_HOPS = 4;
 
 // 워크샵 계정은 Bedrock 호출을 us-west-2만 허용 — 인프라 리전(AWS_REGION)과 달라야 하므로
@@ -361,20 +361,25 @@ async function sendConverseWithRetry(cmd, abortSignal) {
 // 한 번의 Bedrock ConverseStream 왕복(스트림 소비 + 텍스트 전송 + 콘텐츠 블록 조립)을 캡슐화한다.
 // handleChat의 툴콜 루프와 "hop 예산 소진 뒤 강제 마무리 호출"이 이 로직을 공유해야
 // (아래 참고) 마무리 호출에서 파싱/방어 로직이 중복·드리프트되지 않는다.
-async function runConverseTurn({ messages, allowTools, send, abortSignal }) {
+async function runConverseTurn({ messages, send, abortSignal }) {
   const cmd = new ConverseStreamCommand({
     modelId: MODEL_ID,
     system: [{ text: SYSTEM }],
     messages,
-    ...(allowTools ? { toolConfig: TOOLS } : {}),
+    toolConfig: TOOLS,
     inferenceConfig: { maxTokens: 8000 },
     // 확장 추론(thinking)을 켠다 — 켜지 않으면 첫 응답 전 수 초가 완전한 공백이라 멈춘 것처럼
-    // 보인다. 두 값 모두 이 모델 세대에서 필수 형태다:
-    //   - type: "adaptive" — 구버전 {type:"enabled", budget_tokens:N}는 sonnet-5에서 400.
+    // 보인다. thinking의 두 값 모두 이 모델 세대에서 필수 형태다:
+    //   - type: "adaptive" — 구버전 {type:"enabled", budget_tokens:N}는 sonnet-5부터 400.
     //     모델이 문제 난이도에 따라 사고량을 스스로 조절한다(고정 토큰 예산 개념 자체가 폐기됨).
-    //   - display: "summarized" — sonnet-5의 기본값은 "omitted"이고, 그 경우 reasoning 블록이
+    //   - display: "summarized" — sonnet-5부터 기본값은 "omitted"이고, 그 경우 reasoning 블록이
     //     빈 문자열로 와서 화면에 보여줄 내용이 없다. 요약이라도 받으려면 명시해야 한다.
-    additionalModelRequestFields: { thinking: { type: "adaptive", display: "summarized" } },
+    // effort는 sonnet-5-6의 기본값과 같은 medium을 명시한다(sonnet-5, 5-5의 기본값은 high) —
+    // CHAT_MODEL_ID를 바꿔도 사고량과 비용이 모델별 기본값에 따라 달라지지 않게.
+    additionalModelRequestFields: {
+      thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort: "medium" },
+    },
   });
   const { stream } = await sendConverseWithRetry(cmd, abortSignal);
 
@@ -505,7 +510,6 @@ export async function handleChat(req, res) {
       send("status", { message: hop === 0 ? "질문을 이해하는 중..." : "조회 결과를 확인하는 중..." });
       const { content, stopReason: sr, truncatedToolIds } = await runConverseTurn({
         messages,
-        allowTools: true,
         send,
         abortSignal: abortController.signal,
       });
@@ -546,14 +550,18 @@ export async function handleChat(req, res) {
     }
     // hop 예산이 끝났는데 방금 hop의 툴 실행 결과가 messages에 있다면(stopReason이 여전히
     // "tool_use") — 그 결과를 모델이 한 번도 못 보고 그냥 "조회 횟수를 다 썼다"는 문구만 나가는
-    // 게 원래 동작이었다(실측: 성공한 쿼리 결과가 버려지고 빈 답변으로 끝남). toolConfig 없이
-    // 한 번 더 호출해 이미 모은 데이터로 반드시 텍스트 답을 내게 강제한다(툴을 다시 요청할 수
-    // 없으니 무한 루프가 될 수 없다).
+    // 게 원래 동작이었다(실측: 성공한 쿼리 결과가 버려지고 빈 답변으로 끝남). 한 번 더 호출해
+    // 이미 모은 데이터로 텍스트 답을 내게 한다. toolConfig를 빼면 안 된다 — toolUse/toolResult가
+    // 남은 대화는 Converse가 toolConfig를 요구한다(실측: ValidationException "The toolConfig field
+    // must be defined"). 대신 마지막 user 메시지에 조회 종료를 알리고, 그래도 툴을 요청하면
+    // 실행하지 않으므로 무한 루프가 될 수 없다.
     if (hop === MAX_HOPS && stopReason === "tool_use") {
       send("status", { message: "답변을 정리하는 중..." });
+      messages.at(-1).content.push({
+        text: "조회 횟수를 모두 사용했습니다. run_sql을 더 호출하지 말고 지금까지의 조회 결과만으로 답하세요.",
+      });
       const { content: finalContent, stopReason: finalStop } = await runConverseTurn({
         messages,
-        allowTools: false,
         send,
         abortSignal: abortController.signal,
       });
@@ -563,6 +571,8 @@ export async function handleChat(req, res) {
     // 스트림이 성공적으로 끝났어도 stopReason이 "성공"을 뜻하지 않는 경우를 알린다 — 안 그러면
     // 잘린 답변이 그냥 done으로 넘어가 사용자가 잘못된 확신을 갖게 된다.
     if (stopReason === "max_tokens") send("text", { text: "\n\n_(응답이 길어 일부가 잘렸을 수 있습니다 — 필요하면 더 구체적으로 나눠서 다시 물어봐 주세요.)_" });
+    // 거절(refusal)이나 마무리 호출의 툴 재요청처럼 본문 없이 끝난 턴 — 빈 말풍선 대신 알린다.
+    else if (!messages.at(-1).content.some((b) => b.text)) send("text", { text: "_(답변을 만들지 못했습니다. 질문을 바꿔 다시 시도해 주세요.)_" });
     send("done", {});
   } catch (err) {
     if (abortController.signal.aborted) return; // 클라이언트가 이미 떠났다 — 로그/응답 낼 필요 없음

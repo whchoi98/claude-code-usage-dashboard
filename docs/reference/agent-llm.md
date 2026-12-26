@@ -36,7 +36,7 @@ a bounded tool-use loop.
   is the hardcoded part of `SCHEMA_CONTEXT`** -- table/column lists, the metric and `TokenType`
   value domains, and the rollup-vs-raw rule -- the same sync discipline as
   `grafana-ab-queries.sql` (see root `CLAUDE.md`).
-- **Model is Bedrock-hosted (`CHAT_MODEL_ID`, default `global.anthropic.claude-sonnet-5`)** --
+- **Model is Bedrock-hosted (`CHAT_MODEL_ID`, default `global.anthropic.claude-sonnet-5-6`)** --
   consistent with the rest of the AWS-native infra; no external LLM API dependency.
 - Streaming is SSE (`text/event-stream`), not WebSockets -- simpler to proxy through the same
   Express app and k8s ingress as every other endpoint.
@@ -96,7 +96,7 @@ a bounded tool-use loop.
   **같은 변경에서 손으로 갱신해야 하는 건 `SCHEMA_CONTEXT`의 하드코딩 부분입니다** — 테이블·컬럼
   목록, MetricName/`TokenType` 값 도메인, 롤업 vs 원본 선택 규칙 — `grafana-ab-queries.sql`과
   같은 동기화 원칙(루트 `CLAUDE.md` 참고).
-- **Bedrock 호스팅 모델(`CHAT_MODEL_ID`, 기본값 `global.anthropic.claude-sonnet-5`)** --
+- **Bedrock 호스팅 모델(`CHAT_MODEL_ID`, 기본값 `global.anthropic.claude-sonnet-5-6`)** --
   AWS-네이티브 인프라의 나머지 부분과 일관됨. 외부 LLM API 의존성 없음.
 - 스트리밍은 WebSocket이 아니라 SSE(`text/event-stream`) -- 다른 모든 엔드포인트와 같은
   Express 앱/k8s ingress로 프록시하기가 더 단순합니다.
